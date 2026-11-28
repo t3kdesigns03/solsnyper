@@ -48,9 +48,13 @@ export async function planSampling(db: D1Database, cfg: Config, now: number, lan
       ? (
           await db
             .prepare(
-              "SELECT DISTINCT w.mint AS mint FROM watchlist w LEFT JOIN token_risk r ON r.mint = w.mint WHERE r.mint IS NULL AND w.until > ? ORDER BY w.first_seen DESC LIMIT ?",
+              // new coins first; then retry coins that only got the summary (full report
+              // timed out), at most 3 attempts, 10+ minutes apart
+              "SELECT DISTINCT w.mint AS mint FROM watchlist w LEFT JOIN token_risk r ON r.mint = w.mint " +
+                "WHERE w.until > ? AND (r.mint IS NULL OR (r.full = 0 AND r.attempts < 3 AND r.fetched_at < ?)) " +
+                "ORDER BY (r.mint IS NULL) DESC, w.first_seen DESC LIMIT ?",
             )
-            .bind(now, d.riskLookupsPerTick)
+            .bind(now, now - 600_000, d.riskLookupsPerTick)
             .all<{ mint: string }>()
         ).results.map((r) => r.mint)
       : [];
@@ -94,8 +98,26 @@ export function buildFeatureWrites(
   for (const [mint, r] of Object.entries(risk)) {
     w.push(
       db
-        .prepare("INSERT OR REPLACE INTO token_risk (mint, fetched_at, score, score_normalised, lp_locked_pct, risks) VALUES (?,?,?,?,?,?)")
-        .bind(mint, now, r.score, r.scoreNormalised, r.lpLockedPct, JSON.stringify(r.risks)),
+        .prepare(
+          `INSERT INTO token_risk (mint, fetched_at, score, score_normalised, lp_locked_pct, risks, full, attempts, creator, creator_balance_pct, top10_pct,
+             insider_pct, insiders_detected, insider_network_pct, mint_authority, freeze_authority, total_holders, lp_providers, transfer_fee_pct,
+             launchpad, creator_token_count, rugged_flag)
+           VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(mint) DO UPDATE SET fetched_at=excluded.fetched_at, score=excluded.score, score_normalised=excluded.score_normalised,
+             lp_locked_pct=excluded.lp_locked_pct, risks=excluded.risks, full=excluded.full, attempts=token_risk.attempts + 1,
+             creator=excluded.creator, creator_balance_pct=excluded.creator_balance_pct, top10_pct=excluded.top10_pct, insider_pct=excluded.insider_pct,
+             insiders_detected=excluded.insiders_detected, insider_network_pct=excluded.insider_network_pct, mint_authority=excluded.mint_authority,
+             freeze_authority=excluded.freeze_authority, total_holders=excluded.total_holders, lp_providers=excluded.lp_providers,
+             transfer_fee_pct=excluded.transfer_fee_pct, launchpad=excluded.launchpad, creator_token_count=excluded.creator_token_count,
+             rugged_flag=excluded.rugged_flag`,
+        )
+        .bind(
+          mint, now, r.score, r.scoreNormalised, r.lpLockedPct, JSON.stringify(r.risks), r.full ? 1 : 0, r.creator ?? null, r.creatorBalancePct ?? null,
+          r.top10Pct ?? null, r.insiderPct ?? null, r.insidersDetected ?? null, r.insiderNetworkPct ?? null,
+          r.mintAuthority == null ? null : r.mintAuthority ? 1 : 0, r.freezeAuthority == null ? null : r.freezeAuthority ? 1 : 0,
+          r.totalHolders ?? null, r.lpProviders ?? null, r.transferFeePct ?? null, r.launchpad ?? null, r.creatorTokenCount ?? null,
+          r.ruggedFlag == null ? null : r.ruggedFlag ? 1 : 0,
+        ),
     );
   }
 

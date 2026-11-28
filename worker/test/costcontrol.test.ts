@@ -7,10 +7,12 @@ import type { PendingOrder } from "../src/types";
 import { T0, snap } from "./fixtures";
 
 const SOL = 72;
+// These tests exercise cost rules on several venues, so the sniper venue allowlist is off here.
+const ANY_VENUE: Config = { ...CONFIG, filters: { ...CONFIG.filters, allowedDexIds: null } };
 const ctx = (over: Partial<Parameters<typeof evaluateEntry>[1]> = {}) => ({
-  now: T0, cfg: CONFIG, held: new Set<string>(), recentlyTraded: new Map<string, number>(), solPriceUsd: SOL, ...over,
+  now: T0, cfg: ANY_VENUE, held: new Set<string>(), recentlyTraded: new Map<string, number>(), solPriceUsd: SOL, ...over,
 });
-const withCC = (cc: Partial<Config["costControl"]>, extra: Partial<Config> = {}): Config => ({ ...CONFIG, ...extra, costControl: { ...CONFIG.costControl, ...cc } });
+const withCC = (cc: Partial<Config["costControl"]>, extra: Partial<Config> = {}): Config => ({ ...ANY_VENUE, ...extra, costControl: { ...CONFIG.costControl, ...cc } });
 
 describe("cost-aware entry rules", () => {
   it("rejects a pool whose round trip costs more than maxRoundTripCostPct", () => {
@@ -35,7 +37,7 @@ describe("cost-aware entry rules", () => {
 
   it("can skip pump.fun bonding-curve pools entirely, even with a looser cost cap", () => {
     const deep = snap({ dexId: "pumpfun", liquidityUsd: 500_000 });
-    const noCeiling = { ...CONFIG.filters, maxLiquidityUsd: 0 };
+    const noCeiling = { ...ANY_VENUE.filters, maxLiquidityUsd: 0 };
     const loose = withCC({ maxRoundTripCostPct: 0.05, skipBondingCurves: false }, { filters: noCeiling });
     expect(evaluateEntry(deep, ctx({ cfg: loose })).passed).toBe(true);
     expect(evaluateEntry(deep, ctx({ cfg: withCC({ maxRoundTripCostPct: 0.05, skipBondingCurves: true }, { filters: noCeiling }) })).rule).toBe("bonding_curve");

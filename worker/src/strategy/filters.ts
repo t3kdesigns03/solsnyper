@@ -75,6 +75,13 @@ export const ENTRY_RULES: EntryRule[] = [
     check: (s) => (s.priceUsd > 0 ? null : "no USD price"),
   },
   {
+    name: "venue",
+    check: (s, { cfg }) => {
+      const allow = cfg.filters.allowedDexIds;
+      return allow && !allow.includes(s.dexId ?? "") ? `venue ${s.dexId ?? "unknown"} not in allowed list (${allow.join(", ")})` : null;
+    },
+  },
+  {
     name: "base_asset",
     check: (s) => (BASE_ASSETS.has(s.mint) ? "SOL / stablecoin pool" : null),
   },

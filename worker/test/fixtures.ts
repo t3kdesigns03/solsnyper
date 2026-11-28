@@ -8,7 +8,7 @@ export function snap(over: Partial<MarketSnapshot> = {}): MarketSnapshot {
     symbol: "GOOD",
     name: "Good Coin",
     pairAddress: "PairGood",
-    dexId: "raydium",
+    dexId: "meteora-damm-v2", // the venue the sniper trades (CONFIG.filters.allowedDexIds)
     priceUsd: 0.001,
     liquidityUsd: 50_000,
     fdvUsd: 500_000,

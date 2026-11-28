@@ -81,7 +81,13 @@ describe("stable lane entry rules", () => {
     expect(evaluateEntry(snap({ mint: WSOL }), { ...sctx, cfg: CONFIG }).rule).toBe("base_asset");
   });
   it("the sniper still rejects old pools (its rules are unchanged)", () => {
-    expect(evaluateEntry(established(), { ...sctx, cfg: CONFIG }).rule).toBe("age");
+    expect(evaluateEntry(established({ dexId: "meteora-damm-v2" }), { ...sctx, cfg: CONFIG }).rule).toBe("age");
+  });
+
+  it("the sniper only buys allowed venues (DAMM v2); the stable lane allows any", () => {
+    expect(evaluateEntry(snap({ dexId: "raydium" }), { ...sctx, cfg: CONFIG }).rule).toBe("venue");
+    expect(evaluateEntry(snap({ dexId: "meteora-damm-v2" }), { ...sctx, cfg: CONFIG }).rule).not.toBe("venue");
+    expect(STABLE_CONFIG.filters.allowedDexIds).toBeNull();
   });
 });
 

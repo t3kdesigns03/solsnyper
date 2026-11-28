@@ -96,6 +96,10 @@ export const CONFIG = {
 
   filters: {
     maxAgeMinutes: 60, // only buy pools younger than this ("very new"). 0 = no maximum
+    // Only buy pools on these DEXes (exact dexId; null = any). 2026-11-28: of 191 sniper
+    // trades, only Meteora DAMM v2 stayed profitable after all costs in both halves of
+    // the data (38 trades, +15.6% per $ staked). Snapshots still record every venue.
+    allowedDexIds: ["meteora-damm-v2"] as string[] | null,
     minAgeMinutes: 0, // only buy pools at least this old. 0 = no minimum
     minVolumeH24Usd: 0, // 24h volume floor (steady trading, not a one-hour spike). 0 = off
     // 1h trend window, in % (null = off). The sniper doesn't use it.
@@ -213,6 +217,7 @@ export const STABLE_CONFIG: Config = {
   filters: {
     ...CONFIG.filters,
     maxAgeMinutes: 0, // no maximum age
+    allowedDexIds: null, // any venue
     minAgeMinutes: 120, // pool must be 2h+ old (survived the launch phase)
     minLiquidityUsd: 150_000,
     maxLiquidityUsd: 0, // no ceiling: deep is good here

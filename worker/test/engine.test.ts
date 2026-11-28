@@ -37,7 +37,7 @@ describe("runTick end-to-end (SQLite-backed D1 shim)", () => {
     // Tick 1: price moved +2% before we could buy; the order fills at THAT price, plus costs.
     price = 0.00102;
     await runTick(env, T0 + 45_000, sources);
-    const m1 = { price, liquidityUsd: LIQ, dexId: "raydium", solPriceUsd: SOL };
+    const m1 = { price, liquidityUsd: LIQ, dexId: snap().dexId, solPriceUsd: SOL };
     // $50k pool: liquidity-aware sizing scales the $100 base up (max 0.5% of the pool, cost cap permitting).
     const size = tradeSizeUsd(snap({ priceUsd: price, liquidityUsd: LIQ }), CONFIG, SOL);
     expect(size).toBeGreaterThanOrEqual(CONFIG.wallet.buySizeUsd); // fixed $25 today; scales up only if maxBuySizeUsd > buySizeUsd
@@ -48,11 +48,11 @@ describe("runTick end-to-end (SQLite-backed D1 shim)", () => {
     expect(p.entry_price).toBeCloseTo(buy.fillPrice, 12);
     expect(p.entry_price).toBeGreaterThan(price);
     expect(p.size_usd).toBe(size);
-    expect(p.entry_dex_fee_usd).toBeCloseTo(0.0025 * size); // raydium 0.25%
+    expect(p.entry_dex_fee_usd).toBeCloseTo(0.003 * size); // Meteora DAMM v2: 0.3%
     expect(p.entry_signal_liquidity).toBe(LIQ);
     expect(p.entry_score).toBeGreaterThan(0);
     expect(p.entry_network_fee_usd).toBeCloseTo(0.000505 * SOL);
-    expect(p.dex_id).toBe("raydium");
+    expect(p.dex_id).toBe("meteora-damm-v2");
     expect(q("SELECT cash_usd FROM wallet").cash_usd).toBeCloseTo(1000 - buy.cashOut);
     expect(q("SELECT COUNT(*) n FROM pending_orders").n).toBe(0);
 
