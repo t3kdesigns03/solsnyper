@@ -144,6 +144,11 @@ export const CONFIG = {
     // instead of as an emptied pool. Off for the sniper (its $0 readings were real
     // rugs, all 35 verified); on for the stable lane (see STABLE_CONFIG).
     zeroLiquidityIsUnknown: false,
+    // Data sanity (2026-11-28, KLM/SI): drained pools can report absurd prices. Never
+    // trade on an upward jump of more than this vs the last accepted price (0 = off).
+    maxPriceJumpMultiple: 20,
+    // Backstop: a sell may never pay out more than this x the cash put in (0 = off).
+    maxProceedsMultiple: 100,
   },
 
   // ── Feature store (data for prediction work) ───────────────────────────────

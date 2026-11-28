@@ -68,7 +68,7 @@ export interface CandidateRow {
 
 export interface Decision {
   mint: string;
-  action: "buy" | "reject" | "skip" | "sell" | "order" | "cancel";
+  action: "buy" | "reject" | "skip" | "sell" | "order" | "cancel" | "error";
   reason: string;
   score: number | null;
 }
@@ -126,8 +126,20 @@ export function planTick(input: TickInput): TickPlan {
     solPriceUsd: sol,
   });
 
-  const sell = (pos: OpenPosition, m: MarketAtFill, rule: string, reason: string, signalPrice: number) => {
+  const sell = (pos: OpenPosition, m: MarketAtFill, rule: string, reason: string, signalPrice: number): boolean => {
     const fill = simulateSell(pos, m, exitCosts);
+    // Backstop: a sell can never pay out more than maxProceedsMultiple x the cash
+    // put in. If it would, the inputs are bad data: don't trade on them.
+    const cap = (pos.size_usd + pos.entry_fee_usd) * cfg.exits.maxProceedsMultiple;
+    if (cfg.exits.maxProceedsMultiple > 0 && fill.cashIn > cap) {
+      decisions.push({
+        mint: pos.mint,
+        action: "error",
+        reason: `sell blocked: proceeds $${fill.cashIn.toFixed(0)} > ${cfg.exits.maxProceedsMultiple}x cost (price ${m.price.toPrecision(4)}, liquidity $${Math.round(m.liquidityUsd)}): suspect data`,
+        score: null,
+      });
+      return false;
+    }
     cash += fill.cashIn;
     sells.push({ pos, rule, reason, fill, signalPrice });
     decisions.push({
@@ -137,6 +149,7 @@ export function planTick(input: TickInput): TickPlan {
       score: null,
     });
     recentlyTraded.set(pos.mint, now);
+    return true;
   };
 
   // 1) Open positions.
@@ -177,7 +190,25 @@ export function planTick(input: TickInput): TickPlan {
       pooled.liquidityUsd < lastLiq * cfg.exits.liquidityCollapseFraction &&
       pooled.txnsM5.buys + pooled.txnsM5.sells >= minTxns && pooled.volumeM5Usd > 0;
     const snap = liquidityGlitch ? { ...pooled!, liquidityUsd: lastLiq } : pooled;
-    const price = snap && snap.priceUsd > 0 ? snap.priceUsd : null;
+    // Price-jump guard: a drained pool can report an absurd price (KLM / SI read
+    // ~$18 vs ~$0.000013, a 1.5-million-x "pump", while the pool was being emptied).
+    // An upward jump beyond exits.maxPriceJumpMultiple vs the last accepted price is
+    // never traded on: the first time it's ignored (missed update); if it persists,
+    // the position stays valued at the last accepted price with the CURRENT liquidity,
+    // so a drained pool shows up as the rug it is.
+    const lastGood = pos.current_price > 0 ? pos.current_price : pos.entry_price;
+    const jumpX = cfg.exits.maxPriceJumpMultiple;
+    const priceJump = !!snap && snap.priceUsd > 0 && jumpX > 0 && lastGood > 0 && snap.priceUsd > lastGood * jumpX;
+    const suspectFirst = priceJump && pos.missed_updates === 0;
+    if (priceJump) {
+      decisions.push({
+        mint: pos.mint,
+        action: "error",
+        reason: `suspect price ${snap!.priceUsd.toPrecision(4)} = ${(snap!.priceUsd / lastGood).toExponential(1)}x last price ${lastGood.toPrecision(4)} (liquidity $${Math.round(snap!.liquidityUsd)}): ${suspectFirst ? "ignored this tick" : "still valued at the last price"}`,
+        score: null,
+      });
+    }
+    const price = suspectFirst ? null : priceJump ? lastGood : snap && snap.priceUsd > 0 ? snap.priceUsd : null;
     const lastPrice = price ?? pos.current_price;
     const m = marketFor(pos, snap, lastPrice);
     const order = sellOrders.get(pos.id);
@@ -188,9 +219,10 @@ export function planTick(input: TickInput): TickPlan {
       const ready = due(order) && (price !== null || order.ticks_waited + 1 >= cfg.exits.maxMissedUpdates);
       if (ready) {
         const [rule, ...rest] = order.reason.split(": ");
-        sell(pos, m, rule, rest.join(": ") || order.reason, order.signal_price);
-        closedOrders.push({ id: order.id, outcome: "filled", note: "" });
-        continue;
+        if (sell(pos, m, rule, rest.join(": ") || order.reason, order.signal_price)) {
+          closedOrders.push({ id: order.id, outcome: "filled", note: "" });
+          continue;
+        }
       }
       waitingOrders.push({ id: order.id, ticksWaited: order.ticks_waited + 1 });
     } else {
@@ -198,11 +230,8 @@ export function planTick(input: TickInput): TickPlan {
       const basis = pos.size_usd + pos.entry_fee_usd;
       const netAt = (px: number) => markToMarket(pos, { ...m, price: px }, exitCosts).unrealizedPnl / basis;
       const exit = evaluateExit(pos, { now, cfg, price, liquidity: snap ? snap.liquidityUsd : null, netAt });
-      if (exit && exitDelay === 0) {
-        sell(pos, m, exit.rule, exit.reason, lastPrice);
-        continue;
-      }
-      if (exit) {
+      if (exit && exitDelay === 0 && sell(pos, m, exit.rule, exit.reason, lastPrice)) continue;
+      if (exit && exitDelay > 0) {
         newOrders.push({
           side: "sell", mint: pos.mint, symbol: pos.symbol, position_id: pos.id, signal_price: lastPrice,
           signal_time: now, reason: `${exit.rule}: ${exit.reason}`, score: null, ticks_waited: 0, signal_liquidity: null,
@@ -219,7 +248,7 @@ export function planTick(input: TickInput): TickPlan {
       peak: Math.max(pos.peak_price, lastPrice),
       unrealizedPnl: mtm.unrealizedPnl,
       // a glitch tick counts as a missed update, so a repeat next tick is accepted
-      missedUpdates: price === null || liquidityGlitch ? pos.missed_updates + 1 : 0,
+      missedUpdates: price === null || liquidityGlitch || priceJump ? pos.missed_updates + 1 : 0,
     });
     stillOpen.push({ pos, m });
   }
@@ -243,6 +272,8 @@ export function planTick(input: TickInput): TickPlan {
     const snap = snapshots.get(o.mint);
     let cancel: string | null = null;
     if (!snap || snap.priceUsd <= 0) cancel = "no price at fill time";
+    else if (cfg.exits.maxPriceJumpMultiple > 0 && o.signal_price > 0 && snap.priceUsd > o.signal_price * cfg.exits.maxPriceJumpMultiple)
+      cancel = `suspect price at fill (${(snap.priceUsd / o.signal_price).toExponential(1)}x the signal price)`;
     else if (held.has(o.mint)) cancel = "already holding this mint";
     else if (slots <= 0) cancel = `max ${cfg.wallet.maxOpenPositions} open positions`;
     else {
